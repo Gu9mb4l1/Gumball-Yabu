@@ -1,146 +1,107 @@
-print("(Project - Gumball) Script:Yabujin")
-print("Discord: https://discord.gg/projectgumball")
-print("Owner Social: https://haunt.gg/gu9mball")
--- Project Gumball Yabujin: Discord diagnostics, errors only.
--- Sends the error to the error webhook and the affected Roblox account to the
--- user webhook when an error is detected. No startup reports or GUI prompts.
--- Keep this private: webhook credentials are embedded in the file.
-do
-    local env = (type(getgenv) == "function" and getgenv()) or _G
-    if env.GumballYabujinErrorReporterConnection then
-        pcall(function() env.GumballYabujinErrorReporterConnection:Disconnect() end)
-        env.GumballYabujinErrorReporterConnection = nil
-    end
-    local ERROR_URL = 'https://discord.com/api/webhooks/1570433638581936232/UndnREmAdvgKo1NrJzQ2IwPTi8ZkKDWTimH2NM-HgJAXQ_oRDaUnsp76F1qDK0Weq1Fb'
-    local USER_URL = 'https://discord.com/api/webhooks/1570445108388823083/H_P15qIRgLlGAIuNP-qiXoIvMh4MytjJK2Tt1MNECAPEAWOshp-JrnbiC_2pJVK3Jgqq'
-    local function getRequest()
-        local g=(type(getgenv)=="function" and getgenv()) or _G
-        return (syn and syn.request) or g.http_request or g.request or
-            (http and http.request) or (fluxus and fluxus.request)
-    end
-    local HttpService = game:GetService("HttpService")
-    local LogService = game:GetService("LogService")
-    local Players = game:GetService("Players")
-    local recent = {}
-    local inFlight = {}
-    local pending = 0
-    local function scrub(value)
-        local s = tostring(value or "")
-        s = s:gsub("https://[^%s]*discord%.com/api/webhooks/[^%s]+", "[REDACTED WEBHOOK]")
-        s = s:gsub("[Cc]ookie%s*[:=]%s*[^%s]+", "cookie=[REDACTED]")
-        s = s:gsub("[Tt]oken%s*[:=]%s*[^%s]+", "token=[REDACTED]")
-        s = s:gsub("[Pp]assword%s*[:=]%s*[^%s]+", "password=[REDACTED]")
-        return s:sub(1, 1500)
-    end
-    local function post(url, embed)
-        local requestFunction=getRequest()
-        if type(requestFunction) ~= "function" then
-            env.GumballWebhookLastStatus="No HTTP request function in executor"
-            return false
-        end
-        local ok, payload = pcall(function()
-            return HttpService:JSONEncode({
-                username = "Gumball - .gg/projectgumball",
-                allowed_mentions = {parse = {}},
-                embeds = {embed}
-            })
-        end)
-        if not ok then
-            env.GumballWebhookLastStatus="Could not encode Discord message"
-            return false
-        end
-        local success,response=pcall(function()
-            return requestFunction({
-                Url = url, Method = "POST",
-                Headers = {["Content-Type"] = "application/json"},
-                Body = payload
-            })
-        end)
-        local status=success and type(response)=="table" and (response.StatusCode or response.Status) or nil
-        env.GumballWebhookLastStatus=not success and ("Request failed: "..tostring(response):sub(1,120))
-            or (status and ("Discord HTTP "..tostring(status)) or "Request completed; executor did not return HTTP status")
-        return success and (status==nil or (tonumber(status) and tonumber(status)>=200 and tonumber(status)<300))
-    end
-    local function sendError(message, location, bypassCooldown)
-        if type(getRequest()) ~= "function" then
-            env.GumballWebhookLastStatus="No HTTP request function in executor"
-            return false
-        end
-        local clean = scrub(message)
-        local key = clean:sub(1, 300)
-        local now = os.clock()
-        if not bypassCooldown and (inFlight[key] or
-            (recent[key] and now - recent[key] < 90)) then return false end
-        if pending >= 3 then return false end
-        pending += 1
-        inFlight[key] = true
-        recent[key] = now
-        task.spawn(function()
-            local module = clean:match("([%w_]+Controller)") or
-                clean:match("%[Gumball ([^%]]+)%]") or "Unknown"
-            local place = location or (module ~= "Unknown" and
-                ("Module → " .. module) or "Yabujin execution")
-            local player = Players.LocalPlayer
-            local username = player and tostring(player.Name):sub(1,100) or "Unavailable"
-            local displayName = player and tostring(player.DisplayName):sub(1,100) or "Unavailable"
-            local userId = player and tostring(player.UserId) or "Unavailable"
-            local utc = os.date("!%H:%M:%S")
-            post(ERROR_URL, {
-                title = "Project Gumball — Error Report",
-                color = 15158332,
-                fields = {
-                    {name="Script", value="Gumball", inline=false},
-                    {name="Roblox Username", value=username, inline=false},
-                    {name="Display Name", value=displayName, inline=false},
-                    {name="User ID", value=userId, inline=false},
-                    {name="Module", value=module, inline=true},
-                    {name="Error", value=clean, inline=false},
-                    {name="Location", value=scrub(place):sub(1,200), inline=false},
-                    {name="Time (UTC)", value=utc, inline=true}
-                }
-            })
-            -- User webhook only records which Roblox account encountered an error;
-            -- it is never sent simply because the script starts.
-            post(USER_URL, {
-                title = "Project Gumball — User Report",
-                color = 3066993,
-                fields = {
-                    {name="Script", value="Gumball", inline=false},
-                    {name="Roblox Username", value=username, inline=false},
-                    {name="Display Name", value=displayName, inline=false},
-                    {name="User ID", value=userId, inline=false},
-                    {name="Event", value="Error Detected", inline=true},
-                    {name="Status", value="Error occurred", inline=true},
-                    {name="Time (UTC)", value=utc, inline=true}
-                }
-            })
-            pending -= 1
-            inFlight[key] = nil
-        end)
-        return true
-    end
-    env.GumballYabujinReportError = function(message, location)
-        return sendError(message, location or "Yabujin", false)
-    end
-    env.GumballYabujinTestErrorReporter = function()
-        return sendError("TEST ERROR - Discord webhook check", "Manual diagnostic test", true)
-    end
-    env.GumballWebhookDiagnostic = function()
-        return env.GumballWebhookLastStatus or "No delivery attempted yet"
-    end
-    env.GumballYabujinErrorReporterConnection = LogService.MessageOut:Connect(function(message, kind)
-        if kind ~= Enum.MessageType.MessageError then return end
-        local msg = tostring(message)
-        local executorLine = msg:match("^%s*:(%d+):")
-        local anonymousStack = msg:find("Script '', Line", 1, true) ~= nil
-        if msg:find("Gumball", 1, true) or msg:find("Yabujin", 1, true) or
-            msg:find("FighterController", 1, true) or executorLine or anonymousStack then
-            local place = executorLine and ("Executor script, line " .. executorLine) or
-                (anonymousStack and "Executor script traceback" or nil)
-            sendError(msg, place, false)
-        end
-    end)
+print("(Project - Gumball) Script : Yabujin")
+-- HERE_CHANGE_SCRIPT_NAME
+local SCRIPT_NAME = "Yabujin"
+
+-- HERE_CHANGE_BOT_NAME
+local BOT_NAME = "Scripts Users"
+
+-- HERE_CHANGE_WEBHOOK
+local WEBHOOK_URL = "https://discord.com/api/webhooks/1581824232814284840/cloZBGke8b_FuWouMViOTvUiIRYeXCsxkLWAAJShDSwGDdYtFmfCmrgatPMTdY5xO7xs"
+
+local REPORTING_ENABLED = true
+
+if not REPORTING_ENABLED then
+    return
 end
+
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+
+local env = (getgenv and getgenv()) or _G
+local player = Players.LocalPlayer
+
+if not player or WEBHOOK_URL == ""
+    or WEBHOOK_URL == "HERE_CHANGE_WEBHOOK" then
+    return
+end
+
+local requestFunction =
+    env.request
+    or env.http_request
+    or (env.syn and env.syn.request)
+
+if type(requestFunction) ~= "function" then
+    return
+end
+
+-- Mask Roblox display name
+local function maskName(name)
+    local length = utf8.len(name)
+
+    if not length then
+        return "*"
+    elseif length == 1 then
+        return "*"
+    elseif length == 2 then
+        return name:sub(1, utf8.offset(name, 2) - 1) .. "*"
+    end
+
+    local firstEnd = utf8.offset(name, 2) - 1
+    local lastStart = utf8.offset(name, -1)
+
+    return name:sub(1, firstEnd)
+        .. string.rep("*", length - 2)
+        .. name:sub(lastStart)
+end
+
+local timestamp = os.time()
+
+local payload = {
+    username = BOT_NAME,
+
+    embeds = {{
+        title = "PROJECT GUMBALL",
+
+        description = "**FeedBack**",
+
+        color = 8190344,
+
+        fields = {
+            {
+                name = "PLAYER",
+                value = "**" .. maskName(player.DisplayName) .. "**",
+                inline = true
+            },
+            {
+                name = "SCRIPT",
+                value = "**" .. SCRIPT_NAME .. "**",
+                inline = true
+            }
+        },
+
+        footer = {
+            text = "Project Gumball • Last Used"
+        },
+
+        timestamp = os.date(
+            "!%Y-%m-%dT%H:%M:%SZ",
+            timestamp
+        )
+    }}
+}
+
+task.spawn(function()
+    pcall(function()
+        requestFunction({
+            Url = WEBHOOK_URL,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "application/json"
+            },
+            Body = HttpService:JSONEncode(payload)
+        })
+    end)
+end)
 
 
 -- Recovered runtime. Missing original game dependencies are reported explicitly.
